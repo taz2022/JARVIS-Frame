@@ -1,0 +1,38 @@
+# Gradle
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+!**/src/**/build/
+!**/src/**/.gradle/
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+*.iws
+*.ipr
+local.properties
+.cxx/
+captures/
+
+# Android build outputs
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Generated
+/bin/
+/gen/
+/out/
+
+# Logs & OS noise
+*.log
+.DS_Store
+Thumbs.db
+
+# Room schema exports are checked in (under schemas/) so this is intentionally absent.
+
+# Keys and secrets — never commit
+keystore.properties
+*.keystore
+*.jks
