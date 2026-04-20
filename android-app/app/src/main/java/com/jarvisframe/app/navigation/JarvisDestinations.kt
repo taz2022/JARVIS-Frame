@@ -16,6 +16,7 @@ object JarvisRoutes {
     const val DeviceStatus   = "device"
     const val Session        = "session/{sessionId}"
     const val Settings       = "settings"
+    const val ProfileMemories = "settings/profile"
 
     fun memoryDetail(memoryId: String) = "memory/$memoryId"
     fun session(sessionId: String)     = "session/$sessionId"

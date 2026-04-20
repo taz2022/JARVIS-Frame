@@ -17,6 +17,9 @@ android {
 }
 
 dependencies {
+    implementation(project(":core-brain"))
+    implementation(project(":core-security"))
+
     implementation(libs.androidx.core.ktx)
     api(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)

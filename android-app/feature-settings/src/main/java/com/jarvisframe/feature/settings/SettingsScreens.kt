@@ -1,5 +1,6 @@
 package com.jarvisframe.feature.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,22 +9,37 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -34,8 +50,15 @@ import com.jarvisframe.core.ble.BleConnectionState
 import com.jarvisframe.core.ble.mock.MockBleClient
 import com.jarvisframe.core.ble.protocol.ButtonEvent
 import com.jarvisframe.core.ble.protocol.JarvisBleMessage
+import com.jarvisframe.core.brain.BrainError
+import com.jarvisframe.core.brain.JarvisBrain
+import com.jarvisframe.core.brain.JarvisBrainConfig
+import com.jarvisframe.core.brain.SessionPolicy
+import com.jarvisframe.core.brain.model.ProfileMemory
+import com.jarvisframe.core.brain.model.WorkflowMode
 import com.jarvisframe.core.ui.components.JarvisCard
 import com.jarvisframe.core.ui.components.JarvisStatusDot
+import com.jarvisframe.core.ui.theme.JarvisError
 import com.jarvisframe.core.ui.theme.JarvisMono
 import com.jarvisframe.core.ui.theme.JarvisSuccess
 import com.jarvisframe.core.ui.theme.JarvisTextFaint
@@ -46,6 +69,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -182,9 +206,134 @@ fun DeviceStatusScreen(
     }
 }
 
+// ── Brain Settings ViewModel ──────────────────────────────────────
+
+data class BrainSettingsState(
+    val baseUrl: String = "",
+    val apiKey: String = "",
+    val sessionId: String? = null,
+    val workflowMode: WorkflowMode = WorkflowMode.Auto,
+    val testResult: String? = null,
+    val isTesting: Boolean = false,
+)
+
+@HiltViewModel
+class BrainSettingsViewModel @Inject constructor(
+    private val config: JarvisBrainConfig,
+    private val brain: JarvisBrain,
+    private val sessionPolicy: SessionPolicy,
+) : ViewModel() {
+
+    private val _state = MutableStateFlow(BrainSettingsState())
+    val state: StateFlow<BrainSettingsState> = _state.asStateFlow()
+
+    init {
+        combine(
+            config.baseUrl,
+            config.apiKey,
+            config.currentSessionId,
+            config.currentWorkflowMode,
+        ) { url, key, sid, mode ->
+            _state.value = _state.value.copy(
+                baseUrl = url,
+                apiKey = key,
+                sessionId = sid,
+                workflowMode = mode,
+            )
+        }.launchIn(viewModelScope)
+    }
+
+    fun setBaseUrl(url: String) { viewModelScope.launch { config.setBaseUrl(url) } }
+    fun setApiKey(key: String) { viewModelScope.launch { config.setApiKey(key) } }
+
+    fun setWorkflowMode(mode: WorkflowMode) {
+        viewModelScope.launch { config.setCurrentWorkflowMode(mode) }
+    }
+
+    fun testConnection() {
+        viewModelScope.launch {
+            _state.value = _state.value.copy(isTesting = true, testResult = null)
+            try {
+                val sid = sessionPolicy.getOrCreateSessionId()
+                val resp = brain.chat("Confirm connection", sid)
+                _state.value = _state.value.copy(
+                    isTesting = false,
+                    testResult = "Connected — session ${resp.sessionId.take(8)}...",
+                    sessionId = resp.sessionId,
+                )
+                config.setCurrentSessionId(resp.sessionId)
+                sessionPolicy.touchActivity()
+            } catch (e: BrainError) {
+                _state.value = _state.value.copy(isTesting = false, testResult = "Failed: ${e.message}")
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(isTesting = false, testResult = "Failed: ${e.message}")
+            }
+        }
+    }
+
+    fun newSession() {
+        viewModelScope.launch {
+            val id = sessionPolicy.forceNewSession()
+            _state.value = _state.value.copy(sessionId = id)
+        }
+    }
+}
+
+// ── Profile Memories ViewModel ────────────────────────────────────
+
+data class ProfileState(
+    val memories: List<ProfileMemory> = emptyList(),
+    val isLoading: Boolean = false,
+    val error: String? = null,
+)
+
+@HiltViewModel
+class ProfileViewModel @Inject constructor(
+    private val brain: JarvisBrain,
+) : ViewModel() {
+
+    private val _state = MutableStateFlow(ProfileState())
+    val state: StateFlow<ProfileState> = _state.asStateFlow()
+
+    init { load() }
+
+    fun load() {
+        viewModelScope.launch {
+            _state.value = _state.value.copy(isLoading = true, error = null)
+            try {
+                val memories = brain.listProfileMemories()
+                _state.value = ProfileState(memories = memories)
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(isLoading = false, error = e.message)
+            }
+        }
+    }
+
+    fun delete(id: String) {
+        viewModelScope.launch {
+            try {
+                brain.deleteProfileMemory(id)
+                _state.value = _state.value.copy(
+                    memories = _state.value.memories.filter { it.id != id }
+                )
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(error = "Delete failed: ${e.message}")
+            }
+        }
+    }
+}
+
+// ── Settings Screen (expanded with Brain config) ──────────────────
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(
+    onBack: () -> Unit,
+    onOpenProfile: (() -> Unit)? = null,
+    brainVm: BrainSettingsViewModel = hiltViewModel(),
+) {
+    val bs by brainVm.state.collectAsStateWithLifecycle()
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -196,25 +345,216 @@ fun SettingsScreen(onBack: () -> Unit) {
             )
         },
     ) { inner ->
-        Column(Modifier.fillMaxSize().padding(inner).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            JarvisCard {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Privacy", style = MaterialTheme.typography.titleMedium)
-                    Text("Local-first. No cloud upload. Attachments are encrypted at rest.",
-                         style = MaterialTheme.typography.bodySmall, color = JarvisTextMuted)
+        LazyColumn(
+            Modifier.fillMaxSize().padding(inner).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Brain connection
+            item {
+                JarvisCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Brain Connection", style = MaterialTheme.typography.titleMedium)
+
+                        OutlinedTextField(
+                            value = bs.baseUrl,
+                            onValueChange = brainVm::setBaseUrl,
+                            label = { Text("Base URL") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        var keyVisible by rememberSaveable { mutableStateOf(false) }
+                        OutlinedTextField(
+                            value = bs.apiKey,
+                            onValueChange = brainVm::setApiKey,
+                            label = { Text("API Key") },
+                            singleLine = true,
+                            visualTransformation = if (keyVisible) VisualTransformation.None
+                                else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { keyVisible = !keyVisible }) {
+                                    Icon(
+                                        if (keyVisible) Icons.Default.VisibilityOff
+                                        else Icons.Default.Visibility,
+                                        contentDescription = "Toggle visibility",
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = brainVm::testConnection,
+                                enabled = !bs.isTesting,
+                            ) {
+                                if (bs.isTesting) {
+                                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    Spacer(Modifier.width(8.dp))
+                                }
+                                Text("Test connection")
+                            }
+                        }
+
+                        bs.testResult?.let { result ->
+                            Text(
+                                result,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (result.startsWith("Connected")) JarvisSuccess else JarvisError,
+                            )
+                        }
+                    }
                 }
             }
-            JarvisCard {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Permissions", style = MaterialTheme.typography.titleMedium)
-                    Text("Phase 2: request mic, camera, and location at first use. Deep-link to system settings on permanent denial.",
-                         style = MaterialTheme.typography.bodySmall, color = JarvisTextMuted)
+
+            // Session
+            item {
+                JarvisCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Session", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "ID: ${bs.sessionId?.take(12) ?: "none"}...",
+                            style = JarvisMono,
+                            color = JarvisTextMuted,
+                        )
+                        Button(onClick = brainVm::newSession) { Text("Start new session") }
+                    }
                 }
             }
-            JarvisCard {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Build", style = MaterialTheme.typography.titleMedium)
-                    Text("JARVIS Frame 0.1.0 — Phase 1 skeleton", style = JarvisMono, color = JarvisTextMuted)
+
+            // Workflow mode
+            item {
+                JarvisCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Workflow Mode", style = MaterialTheme.typography.titleMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            WorkflowMode.entries.forEach { mode ->
+                                OutlinedButton(
+                                    onClick = { brainVm.setWorkflowMode(mode) },
+                                    colors = if (mode == bs.workflowMode) ButtonDefaults.outlinedButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    ) else ButtonDefaults.outlinedButtonColors(),
+                                ) {
+                                    Text(mode.name.lowercase())
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Profile memories link
+            if (onOpenProfile != null) {
+                item {
+                    JarvisCard(onClick = onOpenProfile) {
+                        Text("Profile Memories", style = MaterialTheme.typography.titleMedium)
+                        Text("View and manage what Jarvis remembers about you",
+                            style = MaterialTheme.typography.bodySmall, color = JarvisTextMuted)
+                    }
+                }
+            }
+
+            // Privacy
+            item {
+                JarvisCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Privacy", style = MaterialTheme.typography.titleMedium)
+                        Text("Local-first. No cloud upload. Attachments are encrypted at rest.",
+                             style = MaterialTheme.typography.bodySmall, color = JarvisTextMuted)
+                    }
+                }
+            }
+
+            // Build
+            item {
+                JarvisCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Build", style = MaterialTheme.typography.titleMedium)
+                        Text("JARVIS Frame 0.2.0 — Brain integration", style = JarvisMono, color = JarvisTextMuted)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ── Profile Memories Screen ───────────────────────────────────────
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ProfileMemoriesScreen(
+    onBack: () -> Unit,
+    vm: ProfileViewModel = hiltViewModel(),
+) {
+    val s by vm.state.collectAsStateWithLifecycle()
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Profile Memories") },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) } },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
+            )
+        },
+    ) { inner ->
+        when {
+            s.isLoading -> {
+                Column(
+                    Modifier.fillMaxSize().padding(inner),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    CircularProgressIndicator()
+                }
+            }
+            s.error != null -> {
+                Column(
+                    Modifier.fillMaxSize().padding(inner).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("Error: ${s.error}", color = JarvisError)
+                    Button(onClick = vm::load) { Text("Retry") }
+                }
+            }
+            else -> {
+                val grouped = s.memories.groupBy { it.category }
+                LazyColumn(
+                    Modifier.fillMaxSize().padding(inner).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    grouped.forEach { (category, memories) ->
+                        item {
+                            Text(
+                                category.replaceFirstChar { it.uppercase() },
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                        }
+                        items(memories, key = { it.id }) { memory ->
+                            JarvisCard {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(memory.key, style = MaterialTheme.typography.bodyMedium)
+                                        Text(memory.value, style = MaterialTheme.typography.bodySmall, color = JarvisTextMuted)
+                                    }
+                                    IconButton(onClick = { vm.delete(memory.id) }) {
+                                        Icon(Icons.Default.Delete, "Delete", tint = JarvisError)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (s.memories.isEmpty()) {
+                        item {
+                            Text("No profile memories yet.", color = JarvisTextMuted)
+                        }
+                    }
                 }
             }
         }

@@ -1,5 +1,6 @@
 package com.jarvisframe.feature.jarvis
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,17 +14,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -42,6 +48,7 @@ import com.jarvisframe.core.ui.components.JarvisCard
 import com.jarvisframe.core.ui.components.JarvisStatusDot
 import com.jarvisframe.core.ui.components.RecordingIndicator
 import com.jarvisframe.core.ui.theme.JarvisCyan
+import com.jarvisframe.core.ui.theme.JarvisError
 import com.jarvisframe.core.ui.theme.JarvisMono
 import com.jarvisframe.core.ui.theme.JarvisSuccess
 import com.jarvisframe.core.ui.theme.JarvisTextFaint
@@ -66,7 +73,24 @@ fun JarvisDashboardScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("JARVIS", fontWeight = FontWeight.Medium) },
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("JARVIS", fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.width(12.dp))
+                        // Workflow mode pill
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.clickable { vm.onCycleWorkflowMode() },
+                        ) {
+                            Text(
+                                s.workflowMode.name.lowercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                },
                 actions = {
                     IconButton(onClick = onOpenSearch)   { Icon(Icons.Default.Search,   null) }
                     IconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, null) }
@@ -77,7 +101,7 @@ fun JarvisDashboardScreen(
             )
         },
     ) { inner ->
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(inner)
@@ -85,19 +109,95 @@ fun JarvisDashboardScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (s.isRecording) {
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-                    RecordingIndicator()
+                item {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                        RecordingIndicator()
+                    }
                 }
             }
 
-            DeviceStatusCard(s, onOpenDevice = onOpenDevice)
-            QuickActionsRow(
-                onAdd      = onOpenAddMemory,
-                onTimeline = onOpenTimeline,
-                onPing     = vm::onPingClicked,
-                onTestCard = vm::onSendTestCard,
-            )
-            RecentMemoriesList(s.recent)
+            // Ask Jarvis input
+            item { AskJarvisCard(s, vm) }
+
+            item { DeviceStatusCard(s, onOpenDevice = onOpenDevice) }
+            item {
+                QuickActionsRow(
+                    onAdd      = onOpenAddMemory,
+                    onTimeline = onOpenTimeline,
+                    onPing     = vm::onPingClicked,
+                    onTestCard = vm::onSendTestCard,
+                )
+            }
+            item {
+                Text(
+                    "Recent",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = JarvisCyan,
+                    modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+                )
+            }
+            if (s.recent.isEmpty()) {
+                item { Text("Nothing captured yet.", color = JarvisTextMuted) }
+            } else {
+                items(s.recent, key = { it.id }) { MemoryRow(it) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AskJarvisCard(s: DashboardState, vm: JarvisDashboardViewModel) {
+    JarvisCard {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Ask Jarvis", style = MaterialTheme.typography.titleMedium)
+
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = s.askText,
+                    onValueChange = vm::onAskTextChanged,
+                    placeholder = { Text("Type a message...") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                    enabled = !s.isSending,
+                )
+                Spacer(Modifier.width(8.dp))
+                IconButton(
+                    onClick = vm::onSendChat,
+                    enabled = !s.isSending && s.askText.isNotBlank(),
+                ) {
+                    if (s.isSending) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Default.Send, "Send")
+                    }
+                }
+            }
+
+            // Response
+            s.lastResponse?.let { response ->
+                Text(response, style = MaterialTheme.typography.bodyMedium)
+            }
+
+            // Tool calls
+            if (s.lastToolCalls.isNotEmpty()) {
+                val toolsText = s.lastToolCalls.joinToString(" · ") { tc ->
+                    val dur = tc.durationMs?.let { "${it / 1000.0}s" } ?: ""
+                    "${tc.toolName}${if (dur.isNotEmpty()) " $dur" else ""}"
+                }
+                Text(
+                    "Used: $toolsText",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = JarvisTextMuted,
+                )
+            }
+
+            // Error
+            s.brainError?.let { error ->
+                Text(error, style = MaterialTheme.typography.bodySmall, color = JarvisError)
+            }
         }
     }
 }
@@ -118,8 +218,8 @@ private fun DeviceStatusCard(s: DashboardState, onOpenDevice: () -> Unit) {
                 Text(
                     text = when (val c = s.connection) {
                         is BleConnectionState.Connected    -> c.deviceName
-                        is BleConnectionState.Connecting   -> "Connecting…"
-                        is BleConnectionState.Scanning     -> "Scanning…"
+                        is BleConnectionState.Connecting   -> "Connecting..."
+                        is BleConnectionState.Scanning     -> "Scanning..."
                         is BleConnectionState.Disconnected -> "Disconnected"
                         is BleConnectionState.Error        -> "Link error"
                         BleConnectionState.Idle            -> "Idle"
@@ -132,8 +232,8 @@ private fun DeviceStatusCard(s: DashboardState, onOpenDevice: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(20.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                KeyValue("Battery",  s.battery?.let { "$it%${if (s.charging) " ⚡" else ""}" } ?: "—")
-                KeyValue("Firmware", s.firmware ?: "—")
+                KeyValue("Battery",  s.battery?.let { "$it%${if (s.charging) " ⚡" else ""}" } ?: "---")
+                KeyValue("Firmware", s.firmware ?: "---")
             }
         }
     }
@@ -165,23 +265,6 @@ private fun QuickActionsRow(
         }
         FilledTonalButton(onClick = onPing)     { Text("Ping") }
         FilledTonalButton(onClick = onTestCard) { Text("HUD")  }
-    }
-}
-
-@Composable
-private fun RecentMemoriesList(events: List<MemoryEvent>) {
-    Text(
-        "Recent",
-        style = MaterialTheme.typography.titleMedium,
-        color = JarvisCyan,
-        modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
-    )
-    if (events.isEmpty()) {
-        Text("Nothing captured yet.", color = JarvisTextMuted)
-    } else {
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(events, key = { it.id }) { MemoryRow(it) }
-        }
     }
 }
 

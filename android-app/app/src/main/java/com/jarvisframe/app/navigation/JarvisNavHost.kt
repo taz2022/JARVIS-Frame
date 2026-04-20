@@ -11,6 +11,7 @@ import com.jarvisframe.feature.memory.AddMemoryScreen
 import com.jarvisframe.feature.memory.MemoryDetailScreen
 import com.jarvisframe.feature.session.SessionScreen
 import com.jarvisframe.feature.settings.DeviceStatusScreen
+import com.jarvisframe.feature.settings.ProfileMemoriesScreen
 import com.jarvisframe.feature.settings.SettingsScreen
 import com.jarvisframe.feature.timeline.SearchScreen
 import com.jarvisframe.feature.timeline.TimelineScreen
@@ -75,7 +76,14 @@ fun JarvisNavHost(navController: NavHostController) {
         }
 
         composable(JarvisRoutes.Settings) {
-            SettingsScreen(onBack = { navController.popBackStack() })
+            SettingsScreen(
+                onBack = { navController.popBackStack() },
+                onOpenProfile = { navController.navigate(JarvisRoutes.ProfileMemories) },
+            )
+        }
+
+        composable(JarvisRoutes.ProfileMemories) {
+            ProfileMemoriesScreen(onBack = { navController.popBackStack() })
         }
     }
 }

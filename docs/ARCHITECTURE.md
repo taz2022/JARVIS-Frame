@@ -77,6 +77,51 @@ feature-timeline needs something from feature-memory, that thing belongs in :cor
 - **Phase 4:** Instrumentation tests, roadmap for on-device summaries, object memory
   ("where did I leave X").
 
+## Brain layer
+
+The "brain" is a remote HTTP service (currently deployed on Railway) that handles
+conversation, tool use, and TTS. The Android app is a thin client — it does not run
+any local LLM or local TTS engine.
+
+### Why remote
+The brain service already exists and powers a web frontend. Duplicating its
+capabilities on-device would mean shipping a multi-GB model and losing access to
+server-side tools (web search, memory lookup, project context). The phone is better
+used as a capture/display node, not a compute node.
+
+### Module: `:core-brain`
+- `JarvisBrain` interface with `chat()`, `speak()`, `listProfileMemories()`,
+  `deleteProfileMemory()` — all `suspend`, all main-safe (dispatched to IO).
+- `RailwayJarvisBrain` implements it with Ktor + kotlinx.serialization.
+- Errors are sealed in `BrainError`: `NetworkUnavailable`, `Unauthorized`,
+  `RateLimited`, `ServerError`, `DecodeError`. Raw exceptions never escape.
+- `BrainAudioPlayer` takes the MP3 bytes from `/voice/speak` and plays them
+  via `MediaPlayer`. Lives in `:core-brain` so feature modules don't touch audio.
+
+### Session-reuse policy
+`SessionPolicy` returns the current session ID if the last brain interaction was
+less than 12 hours ago. After 12 hours of inactivity it generates a fresh UUID and
+persists it. This keeps conversations coherent across app restarts without creating
+infinitely long sessions that confuse the brain's context window.
+
+### Workflow mode
+Every `/chat` request includes a `workflow_mode` field (`auto`, `dev`, `museum`,
+`gig`, `admin`). The mode is first-class in the request because it changes the
+brain's system prompt and available tools. The default is `auto`; the user can
+cycle through modes from the dashboard pill or set a persistent default in settings.
+
+### `spoken_text` vs `message`
+The brain returns two text fields. `message` is the full markdown response for
+display. `spoken_text` is a shorter, markdown-stripped version intended for TTS —
+it omits code blocks, tables, and bullet formatting that sound awkward when read
+aloud. The app uses `spoken_text` when present, falling back to `message`.
+
+### Configuration
+`JarvisBrainConfig` (interface in `:core-brain`, DataStore implementation in
+`:core-data`) stores the base URL, API key (encrypted via Android Keystore /
+AES-GCM), session ID, workflow mode, and last-activity timestamp. All values are
+runtime-configurable from the settings screen — nothing is hardcoded.
+
 ## Deliberately deferred
 - On-device LLM — we design the repository seam (`SummaryProvider`) now, wire a real
   one in Phase 4+.

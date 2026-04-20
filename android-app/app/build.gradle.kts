@@ -44,6 +44,7 @@ dependencies {
     implementation(project(":core-ui"))
     implementation(project(":core-data"))
     implementation(project(":core-ble"))
+    implementation(project(":core-brain"))
     implementation(project(":core-camera"))
     implementation(project(":core-speech"))
     implementation(project(":core-security"))
